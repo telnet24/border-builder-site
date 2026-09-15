@@ -5,10 +5,11 @@ Reads the app's plant catalogue (plants.json) and emits:
   - plants/<slug>.html   one profile page per plant (the long tail)
   - collections/<slug>.html   faceted "plants for X" pages (the search-intent pages)
   - plants/index.html, collections/index.html   browse hubs
+  - index.html   homepage
   - sitemap.xml, robots.txt
 
-Hand-authored pages (index.html, privacy.html, support.html, style.css) are never
-touched. Generated pages reuse style.css for the palette and add content.css.
+Hand-authored pages (privacy.html, support.html, style.css, content.css) are never touched.
+Generated pages reuse style.css for the palette and add content.css.
 
 Re-run any time the catalogue changes:  python3 build.py
 """
@@ -148,7 +149,7 @@ def cta(line, up=""):
     return f'<section class="cta"><p>{e(line)}</p>{store_buttons(up)}</section>'
 
 
-def page(title, description, canonical, body, jsonld=None, depth=1, main_class="", robots=None):
+def page(title, description, canonical, body, jsonld=None, depth=1, main_class="content", robots=None):
     up = "../" * depth
     ld = f'<script type="application/ld+json">{json.dumps(jsonld)}</script>' if jsonld else ""
     robots_meta = f'\n<meta name="robots" content="{robots}">' if robots else ""
@@ -161,8 +162,10 @@ def page(title, description, canonical, body, jsonld=None, depth=1, main_class="
 <meta name="description" content="{e(description)}">
 <link rel="canonical" href="{e(canonical)}">{robots_meta}
 <link rel="icon" href="{up}favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{up}apple-touch-icon.png">
 <meta property="og:title" content="{e(title)}">
 <meta property="og:description" content="{e(description)}">
+<meta property="og:image" content="https://borderbuilderapp.com/og-image.png">
 <meta property="og:type" content="website">
 <meta property="og:url" content="{e(canonical)}">
 <link rel="stylesheet" href="{up}style.css">
@@ -170,14 +173,17 @@ def page(title, description, canonical, body, jsonld=None, depth=1, main_class="
 {ld}
 </head>
 <body>
+<header class="site-header"><div class="wrap"><nav class="nav" aria-label="Main navigation">
+  <a class="brand" href="/"><img src="{up}apple-touch-icon.png" alt="" width="38" height="38">Border Builder</a>
+  <div class="nav-links"><a href="{up}plants/index.html">Plants</a><a href="{up}collections/index.html">Collections</a><a href="https://apps.apple.com/app/id6774342720">App Store</a></div>
+</nav></div></header>
 <main class="{main_class}">
-<a class="brand" href="/">{SITE_NAME}</a>
 {body}
-<footer>
-<nav><a href="{up}plants/index.html">All plants</a><a href="{up}collections/index.html">Collections</a><a href="{up}privacy.html">Privacy</a><a href="{up}support.html">Support</a></nav>
-&copy; 2026 {SITE_NAME}
-</footer>
 </main>
+<footer class="site-footer"><div class="wrap footer-inner">
+  <span>&copy; 2026 Border Builder</span>
+  <div class="footer-links"><a href="{up}plants/index.html">All plants</a><a href="{up}collections/index.html">Collections</a><a href="{up}privacy.html">Privacy</a><a href="{up}support.html">Support</a></div>
+</div><div class="wrap"><p class="legal">Apple, the Apple logo, iPhone and iPad are trademarks of Apple Inc., registered in the U.S. and other countries. App Store is a service mark of Apple Inc.</p></div></footer>
 </body>
 </html>
 """
@@ -197,7 +203,7 @@ def crumb_html(trail):
     parts = " &rsaquo; ".join(
         f'<a href="{e(href)}">{e(name)}</a>' if href else e(name) for name, href in trail
     )
-    return f'<nav class="crumbs">{parts}</nav>'
+    return f'<nav class="crumbs" aria-label="Breadcrumb">{parts}</nav>'
 
 
 # --- plant profile ------------------------------------------------------------
@@ -450,7 +456,7 @@ def plant_page(p):
 <h2>Where to use it in a border</h2>
 <p>{e(plant_para)}</p>
 {found_html}
-{cta(f"Border Builder uses {p['common']}'s height, spread, soil, bloom months and companions to place it in a full border plan for your own conditions, on iPhone and iPad.", up="../")}
+{cta(f"Border Builder places {p['common']} by height, spread, soil and bloom months in a full border plan for your own conditions, on iPhone and iPad.", up="../")}
 <h2>Flowering through the year</h2>
 {bloom_strip(p["months"])}
 {notes_html}
@@ -473,7 +479,7 @@ def plant_page(p):
         bc,
     ]}
     robots = None if indexable_plant(p) else "noindex,follow"
-    return page(title, desc, canon, body, jsonld=ld, depth=1, robots=robots)
+    return page(title, desc, canon, body, jsonld=ld, depth=1, main_class="content", robots=robots)
 
 
 # --- collection pages ---------------------------------------------------------
@@ -550,7 +556,7 @@ def collection_page(slug, h1, title, intro, members, related_links):
             {"@type": "Question", "name": q,
              "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]})
     ld = {"@context": "https://schema.org", "@graph": graph}
-    return page(title, desc, canon, body, jsonld=ld, depth=1)
+    return page(title, desc, canon, body, jsonld=ld, depth=1, main_class="content")
 
 
 def by_height(p, lo, hi):
@@ -702,19 +708,6 @@ FEATURED = [
 ]
 
 
-GALLERY = [
-    ("app-plan.webp", "Border Builder's top-down planting map", "A planting map, every plant placed and counted"),
-    ("app-move.webp", "Moving and swapping plants on the map", "Adjust the plan before you buy"),
-    ("app-pdf.webp", "The shopping list exported as a PDF", "Quantities and varieties for the nursery"),
-]
-
-WHATYOUGET = [
-    ("Planting map", "A scaled top-down map showing exactly where each plant goes."),
-    ("Plant quantities", "How many of each, worked out for the space."),
-    ("Bloom timeline", "What is in flower, month by month, all year."),
-    ("Shopping list", "Varieties and counts for the nursery, or a PDF."),
-]
-
 CONDITION_PLANTS = [
     "lavandula-hidcote", "echinacea-purpurea", "acer-palmatum-osakazuki",
     "hosta-halcyon", "stipa-tenuissima", "rudbeckia-fulgida-goldsturm",
@@ -742,77 +735,115 @@ def plant_tags(p):
     return tags[:3]
 
 
-def qr_figure():
-    return ('<figure class="qr"><img src="img/appstore-qr.svg" width="92" height="92" '
-            'alt="QR code to download Border Builder on the App Store">'
-            '<figcaption>Scan from your phone</figcaption></figure>')
-
-
 def homepage_page():
     canon = f"{BASE_URL}/"
-    gallery = "".join(
-        f'<figure><img src="img/{src}" width="500" height="789" loading="lazy" alt="{e(alt)}">'
-        f'<figcaption>{e(cap)}</figcaption></figure>'
-        for src, alt, cap in GALLERY
-    )
-    gets = "".join(f'<li><b>{e(t)}</b><span>{e(d)}</span></li>' for t, d in WHATYOUGET)
-    cluster = "".join(
-        f'<figure class="condplant"><a href="plants/{s}.html">'
-        f'<img src="img/plants/{s}.webp" loading="lazy" alt="{e(BY_SLUG[s]["common"])} illustration"></a>'
-        f'<figcaption><b>{e(BY_SLUG[s]["common"])}</b>'
-        f'<span class="ptags">{"".join(f"<em>{e(t)}</em>" for t in plant_tags(BY_SLUG[s]))}</span>'
-        f'</figcaption></figure>'
-        for s in CONDITION_PLANTS
-        if s in BY_SLUG and os.path.exists(os.path.join(HERE, "img", "plants", f"{s}.webp"))
-    )
+
+    plant_items = []
+    for s in CONDITION_PLANTS:
+        if s in BY_SLUG and os.path.exists(os.path.join(HERE, "img", "plants", f"{s}.webp")):
+            common = e(BY_SLUG[s]["common"])
+            plant_items.append(
+                f'<li><a href="plants/{s}.html">'
+                f'<img src="img/plants/{s}.webp" loading="lazy" width="300" height="300" alt="{common} illustration">'
+                f'<span>{common}</span></a></li>'
+            )
+    plant_grid_html = "".join(plant_items)
+
     body = f"""
-<section class="hero">
-<div class="hero-copy">
-<p class="kicker">Garden border planner for iPhone and iPad</p>
-<h1>Design a garden border that fits your space, soil and sun</h1>
-<p class="sub">Tell Border Builder about your bed, its size, light and soil, and it works
-out which plants to use, how many to buy, where each one goes, and what flowers in every
-month of the year.</p>
-<div class="get">{store_buttons(up="")}</div>
-<p class="get-note">Free to download. No account, no ads.</p>
-{qr_figure()}
+<section class="home-hero">
+<div class="wrap hero-grid">
+<div>
+<h1>A garden border planner for iPhone and iPad</h1>
+<p class="hero-lead">Border Builder picks plants that suit your soil, sun and climate, then draws up a planting plan for the bed. It shows where each plant goes, how many to buy and what is in flower month by month.</p>
+<a class="badge" href="https://apps.apple.com/app/id6774342720" aria-label="Download Border Builder on the App Store"><img src="appstore-badge.svg" alt="Download on the App Store" width="143" height="48"></a>
+<p class="app-note">Free, with a one-off Pro unlock.<br>iPhone and iPad, iOS 17 or later.</p>
 </div>
-<div class="hero-shot">
-<img src="img/app-planted.webp" width="500" height="789"
-alt="Border Builder showing a painted preview of a planted border">
+<figure class="hero-screen">
+<svg class="hero-motif" aria-hidden="true" viewBox="0 0 640 560" width="640" height="560">
+<rect x="20" y="30" width="600" height="500" rx="30" style="fill:none;stroke:rgba(255,253,247,.28);stroke-width:1.5;stroke-dasharray:6 6"/>
+<path d="M80 30v10M140 30v10M200 30v10M260 30v10M380 30v10M440 30v10M500 30v10M560 30v10M20 100h10M20 170h10M20 240h10M20 310h10M20 380h10M20 450h10" style="stroke:rgba(255,253,247,.28);stroke-width:1.5"/>
+<circle cx="110" cy="130" r="72" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
+<circle cx="95" cy="330" r="58" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
+<circle cx="230" cy="250" r="46" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
+<circle cx="180" cy="450" r="40" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
+<circle cx="560" cy="150" r="48" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
+<circle cx="540" cy="420" r="56" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
+</svg>
+<img fetchpriority="high" width="600" height="1304" src="img/app-planted.webp" alt="Border Builder showing a south-facing cottage border planted, with the year's flowering underneath">
+<figcaption>A south-facing cottage border, 6 m by 2.5 m.</figcaption>
+</figure>
 </div>
 </section>
-<section class="block">
-<h2>What you get</h2>
-<div class="gallery">{gallery}</div>
-<ul class="gets">{gets}</ul>
+
+<section class="views">
+<div class="wrap">
+<h2>Three views of every plan</h2>
+<p>A top-down map with each plant numbered, a side-on view showing how tall each plant grows, and a painted preview of the border once it has filled out.</p>
+<div class="views-grid">
+<figure><img src="img/view-plan.webp" width="600" height="553" loading="lazy" alt="Top-down planting map with every plant numbered"><figcaption>Plan</figcaption></figure>
+<figure><img src="img/view-heights.webp" width="600" height="658" loading="lazy" alt="Side-on view of the plants at mature height"><figcaption>Heights</figcaption></figure>
+<figure><img src="img/view-planted.webp" width="600" height="553" loading="lazy" alt="Painted preview of the planted border"><figcaption>Planted</figcaption></figure>
+</div>
+</div>
 </section>
-<section class="block conditions">
-<div class="cond-copy">
-<h2>Chosen for your conditions</h2>
-<p>Border Builder checks sun, soil, height, spread, season and style before it places a
-plant, from a catalogue of {len(PLANTS):,} plants whose hardiness and bloom timing are
-cross-checked against the RHS and Missouri Botanical Garden. It is a planting plan, not a
-plant list.</p>
-<ul class="criteria">
-<li><b>Sun and soil</b>, matched to your aspect and ground</li>
-<li><b>Height and role</b>, placed back to front</li>
-<li><b>Season and style</b>, for colour all year in your look</li>
+
+<section class="showcase">
+<div class="wrap">
+<article class="feature-row">
+<div class="feature-copy">
+<h2>Adjust the plan before you buy</h2>
+<p>Drag any plant to a new spot, swap it for a similar one, or ask for a different plan. Plants already in the bed can be added first, and the plan is drawn around them.</p>
+</div>
+<figure class="screenshot">
+<img loading="lazy" width="600" height="1304" src="img/app-move.webp" alt="Moving numbered plants on the planting map">
+</figure>
+</article>
+<article class="feature-row reverse">
+<div class="feature-copy">
+<h2>Plants that suit your conditions</h2>
+<p>Border Builder checks sun, soil, height, spread and flowering season before it places a plant. The catalogue holds {len(PLANTS):,} plants, filtered to your region, with hardiness and flowering months checked against the RHS and the Missouri Botanical Garden.</p>
+<div class="feature-links">
+<a href="plants/index.html">Browse the plants</a>
+<a href="collections/index.html">Collections</a>
+</div>
+</div>
+<ul class="plant-grid">
+{plant_grid_html}
 </ul>
-<p class="chips"><a class="chip" href="plants/index.html">Browse {len(PLANTS):,} plants</a>
-<a class="chip" href="collections/index.html">All collections</a></p>
+</article>
 </div>
-<div class="cond-cluster">{cluster}</div>
 </section>
-<section class="block freepro">
-<h2>Free, with an optional Pro unlock</h2>
-<p>Design a border and view the full plan for free, with no account and nothing tracked.
-A one-time Pro purchase saves unlimited borders, unlocks editing and re-planning around a
-month, and exports the shopping list and a PDF.</p>
+
+<section class="pro">
+<div class="wrap pro-grid">
+<div class="pro-copy">
+<h2>Free to use, with a one-off Pro unlock</h2>
+<p>Design a border and view the full plan without paying. There is no account, no advertising and no tracking. Pro is a single purchase, not a subscription, and adds the extras listed here.</p>
+</div>
+<div class="ledger">
+<dl>
+<dt>Free</dt>
+<dd>Design a border</dd>
+<dd>Read the full plan</dd>
+<dd>Save one border</dd>
+</dl>
+<dl>
+<dt>Pro</dt>
+<dd>Save unlimited borders</dd>
+<dd>Move and swap plants</dd>
+<dd>Shopping list and PDF</dd>
+</dl>
+</div>
+</div>
 </section>
-<section class="endcta">
-<h2>Design your border this weekend</h2>
-<div class="get">{store_buttons(up="")}{qr_figure()}</div>
+
+<section class="closing">
+<div class="wrap">
+<h2>Try it on a bed you already have</h2>
+<p>Free on the App Store.</p>
+<a class="badge" href="https://apps.apple.com/app/id6774342720" aria-label="Download Border Builder on the App Store"><img src="appstore-badge.svg" alt="Download on the App Store" width="143" height="48"></a>
+<p class="closing-note">iPhone and iPad, iOS 17 or later.</p>
+</div>
 </section>
 """
     graph = [
@@ -890,7 +921,7 @@ def main():
         f'{crumb_html([("Home","/"),("Plants",None)])}'
         f'<header class="hero"><h1>All plants</h1></header>'
         f'<p class="lead">Every plant Border Builder can place in a border - {len(PLANTS):,} in all.</p>'
-        f'<ul class="grid">{az}</ul>', depth=1, robots="noindex,follow"))
+        f'<ul class="grid">{az}</ul>', depth=1, main_class="content", robots="noindex,follow"))
 
     coll_cards = "".join(
         f'<li><a href="{slug}.html"><b>{e(h1)}</b><span>{len(members)} plants</span></a></li>'
@@ -903,7 +934,7 @@ def main():
         f'{crumb_html([("Home","/"),("Collections",None)])}'
         f'<header class="hero"><h1>Plant collections</h1></header>'
         f'<p class="lead">Plants grouped by the things you actually search for: sun, soil, colour, style and size.</p>'
-        f'<ul class="grid wide">{coll_cards}</ul>', depth=1))
+        f'<ul class="grid wide">{coll_cards}</ul>', depth=1, main_class="content"))
 
     # homepage (replaces the old hand-authored stub: adds App Store CTA + paths
     # into the plant guides, the site's highest-authority internal links)
