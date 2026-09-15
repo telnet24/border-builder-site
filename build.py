@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import sys
 
 # --- config: edit these three for your deploy ---------------------------------
 BASE_URL = "https://borderbuilderapp.com"  # production origin, no trailing slash
@@ -102,6 +103,21 @@ if os.path.exists(_inter_path):
             GUIDANCE[_slug] = _obj["guide"]
             FAQS[_slug] = _obj.get("faq", [])
 
+FAQS["pet-safe"] = [
+    (
+        "Is a plant that is not on this list toxic?",
+        'Not necessarily. Plants show as pet-safe only when a source confirms it; anything unconfirmed is left off this list and its plant page says "Not confirmed".',
+    ),
+    (
+        'What does "pet-safe" cover?',
+        "Dogs and cats. It does not cover horses, rabbits or livestock.",
+    ),
+    (
+        "Can Border Builder plan a border using only these plants?",
+        "Yes. Choose the pet-safe option in the wizard and every plant in the plan comes from this list.",
+    ),
+]
+
 TYPE_LABEL = {
     "perennial": "Perennials", "shrub": "Shrubs", "bulb": "Bulbs",
     "grass": "Ornamental grasses", "annual": "Annuals", "climber": "Climbers",
@@ -175,14 +191,14 @@ def page(title, description, canonical, body, jsonld=None, depth=1, main_class="
 <body>
 <header class="site-header"><div class="wrap"><nav class="nav" aria-label="Main navigation">
   <a class="brand" href="/"><img src="{up}apple-touch-icon.png" alt="" width="38" height="38">Border Builder</a>
-  <div class="nav-links"><a href="{up}plants/index.html">Plants</a><a href="{up}collections/index.html">Collections</a><a href="https://apps.apple.com/app/id6774342720">App Store</a></div>
+  <div class="nav-links"><a href="{up}plants/index.html">Plants</a><a href="{up}guides/index.html">Guides</a><a href="{up}collections/index.html">Collections</a><a href="https://apps.apple.com/app/id6774342720">App Store</a></div>
 </nav></div></header>
 <main class="{main_class}">
 {body}
 </main>
 <footer class="site-footer"><div class="wrap footer-inner">
   <span>&copy; 2026 Border Builder</span>
-  <div class="footer-links"><a href="{up}plants/index.html">All plants</a><a href="{up}collections/index.html">Collections</a><a href="{up}privacy.html">Privacy</a><a href="{up}support.html">Support</a></div>
+  <div class="footer-links"><a href="{up}plants/index.html">All plants</a><a href="{up}guides/index.html">Guides</a><a href="{up}collections/index.html">Collections</a><a href="{up}privacy.html">Privacy</a><a href="{up}support.html">Support</a></div>
 </div><div class="wrap"><p class="legal">Apple, the Apple logo, iPhone and iPad are trademarks of Apple Inc., registered in the U.S. and other countries. App Store is a service mark of Apple Inc.</p></div></footer>
 </body>
 </html>
@@ -518,9 +534,13 @@ def collection_page(slug, h1, title, intro, members, related_links):
     guide_html = "".join(f"<p>{e(par.strip())}</p>" for par in guide.split("\n\n") if par.strip())
     faq = FAQS.get(slug, [])
     faq_html = ""
+    guides_note = '<p class="found">Planning a whole border? Read the <a href="../guides/index.html">guides</a>.</p>'
     if faq:
         qa = "".join(f"<dt>{e(q)}</dt><dd>{e(a)}</dd>" for q, a in faq)
-        faq_html = f'<section class="faq"><h2>Common questions</h2><dl>{qa}</dl></section>'
+        faq_html = f'<section class="faq"><h2>Common questions</h2><dl class="faq">{qa}</dl></section>\n{guides_note}'
+        body_end = ""
+    else:
+        body_end = f"\n{guides_note}"
     filterbar = ('<div class="filterbar" role="group" aria-label="Filter by sun" hidden>'
                  '<button data-filter="all" aria-pressed="true">All</button>'
                  '<button data-filter="sun">Full sun</button>'
@@ -537,7 +557,7 @@ def collection_page(slug, h1, title, intro, members, related_links):
 {filterbar}
 <ul class="grid" id="plantgrid">{cards}</ul>
 {faq_html}
-{rel_block}
+{rel_block}{body_end}
 {FILTER_JS}
 """
     bc = breadcrumbs(trail)
@@ -559,6 +579,139 @@ def collection_page(slug, h1, title, intro, members, related_links):
     return page(title, desc, canon, body, jsonld=ld, depth=1, main_class="content")
 
 
+# --- guides -------------------------------------------------------------------
+
+GUIDE_ORDER = [
+    "how-to-plan-a-garden-border",
+    "how-many-plants-for-a-border",
+    "north-facing-border-plants",
+    "border-plants-for-clay-soil",
+    "year-round-flowering-border",
+]
+GUIDES_SRC = os.path.join(HERE, "guides-src")
+
+
+def parse_guide_fragment(slug, raw_content):
+    lines = raw_content.splitlines()
+    title = ""
+    description = ""
+    h1 = ""
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx].strip()
+        if not line:
+            idx += 1
+            continue
+        m_title = re.match(r"^<!--\s*title:\s*(.*?)\s*-->$", line)
+        m_desc = re.match(r"^<!--\s*description:\s*(.*?)\s*-->$", line)
+        m_h1 = re.match(r"^<!--\s*h1:\s*(.*?)\s*-->$", line)
+        if m_title:
+            title = m_title.group(1).strip()
+            idx += 1
+        elif m_desc:
+            description = m_desc.group(1).strip()
+            idx += 1
+        elif m_h1:
+            h1 = m_h1.group(1).strip()
+            idx += 1
+        elif line.startswith("<!--") and line.endswith("-->"):
+            idx += 1
+        else:
+            break
+
+    rest_lines = lines[idx:]
+    processed_lines = []
+    preview_html = (
+        '<figure class="guide-preview">'
+        '<img src="../img/app-planted.webp" width="600" height="1304" loading="lazy" '
+        'alt="Border Builder showing a planted south-facing cottage border">'
+        '<figcaption>A 6 m by 2.5 m south-facing cottage border planned in Border Builder.</figcaption>'
+        '</figure>'
+    )
+    cta_html = cta(
+        "Border Builder does this for your own bed: enter its size, aspect and soil and it draws up the plan.",
+        up="../",
+    )
+
+    for line in rest_lines:
+        trimmed = line.strip()
+        if trimmed == "{{preview}}":
+            processed_lines.append(preview_html)
+        elif trimmed == "{{cta}}":
+            processed_lines.append(cta_html)
+        elif re.match(r"^\{\{plants:(.*?)\}\}$", trimmed):
+            m = re.match(r"^\{\{plants:(.*?)\}\}$", trimmed)
+            raw_slugs = [s.strip() for s in m.group(1).split(",") if s.strip()]
+            cards = []
+            for pslug in raw_slugs:
+                if pslug in BY_SLUG:
+                    cards.append(card(BY_SLUG[pslug]))
+                else:
+                    sys.stderr.write(f"warning: guide {slug} unknown plant slug: {pslug}\n")
+            processed_lines.append(f'<ul class="grid">{"".join(cards)}</ul>')
+        else:
+            processed_lines.append(line)
+
+    body_text = "\n".join(processed_lines)
+    body_text = re.sub(
+        r"\{\{collection:([^|]+)\|(.*?)\}\}",
+        r'<a href="../collections/\1.html">\2</a>',
+        body_text,
+    )
+    return title, description, h1, body_text
+
+
+def guide_page(slug, title, description, h1, body_content):
+    canonical = f"{BASE_URL}/guides/{slug}.html"
+    trail = [("Home", "/index.html"), ("Guides", "/guides/index.html"), (h1, None)]
+    bc = breadcrumbs(trail)
+    bc.pop("@context", None)
+    article_node = {
+        "@type": "Article",
+        "headline": h1,
+        "description": description,
+        "author": {"@type": "Organization", "name": "Border Builder"},
+        "publisher": {
+            "@type": "Organization",
+            "name": "Border Builder",
+            "logo": {"@type": "ImageObject", "url": BASE_URL + "/favicon.svg"},
+        },
+        "mainEntityOfPage": canonical,
+    }
+    ld = {"@context": "https://schema.org", "@graph": [article_node, bc]}
+    body = f"""
+{crumb_html([("Home", "/"), ("Guides", "/guides/"), (h1, None)])}
+<header class="hero"><h1>{e(h1)}</h1></header>
+{body_content}
+"""
+    return page(title, description, canonical, body, jsonld=ld, depth=1, main_class="content")
+
+
+def load_guides():
+    os.makedirs(GUIDES_SRC, exist_ok=True)
+    slugs = []
+    if os.path.isdir(GUIDES_SRC):
+        slugs = [f[:-5] for f in os.listdir(GUIDES_SRC) if f.endswith(".html")]
+
+    ordered = [s for s in GUIDE_ORDER if s in slugs]
+    remaining = sorted(s for s in slugs if s not in set(GUIDE_ORDER))
+    all_slugs = ordered + remaining
+
+    guides = []
+    for slug in all_slugs:
+        fpath = os.path.join(GUIDES_SRC, f"{slug}.html")
+        with open(fpath, "r", encoding="utf-8") as fh:
+            raw = fh.read()
+        title, desc, h1, body = parse_guide_fragment(slug, raw)
+        guides.append((slug, {
+            "title": title,
+            "description": desc,
+            "h1": h1,
+            "body": body,
+        }))
+    return guides
+
+
 def by_height(p, lo, hi):
     h = p["height"]
     return h is not None and lo <= h < hi
@@ -567,8 +720,9 @@ def by_height(p, lo, hi):
 COLLECTIONS = []  # (slug, h1, title, intro, predicate)
 
 
-def add(slug, h1, intro, pred):
-    COLLECTIONS.append((slug, h1, f"{h1} | {SITE_NAME}", intro, pred))
+def add(slug, h1, intro, pred, title=None):
+    t = title if title is not None else f"{h1} | {SITE_NAME}"
+    COLLECTIONS.append((slug, h1, t, intro, pred))
 
 
 # plant type
@@ -599,9 +753,10 @@ add("evergreen", "Evergreen plants",
 add("pollinator-friendly", "Pollinator-friendly plants",
     "Plants that feed bees, butterflies and other pollinators.",
     lambda p: p["pollinator"])
-add("pet-safe", "Pet-safe plants",
-    "Plants recorded as non-toxic to cats and dogs. Always confirm before planting.",
-    lambda p: p["petSafe"] == "yes")
+add("pet-safe", "Pet-safe garden plants for dogs and cats",
+    "Border plants not listed as toxic to dogs or cats. Safety here means the plant is not recorded as harmful in the veterinary toxic-plant lists Border Builder was checked against; a plant marked pet-safe can still upset a stomach if eaten in quantity, so keep an eye on chewers. Each plant page shows the same pet-safe line, and plants known to be toxic say so under Worth knowing.",
+    lambda p: p["petSafe"] == "yes",
+    title="Pet-safe garden plants: border plants safe for dogs and cats | Border Builder")
 # colour
 for col, label in COLOUR_LABEL.items():
     add(f"colour-{label}", f"{label.capitalize()}-flowering plants",
@@ -804,6 +959,7 @@ def homepage_page():
 <p>Border Builder checks sun, soil, height, spread and flowering season before it places a plant. The catalogue holds {len(PLANTS):,} plants, filtered to your region, with hardiness and flowering months checked against the RHS and the Missouri Botanical Garden.</p>
 <div class="feature-links">
 <a href="plants/index.html">Browse the plants</a>
+<a href="guides/index.html">Guides</a>
 <a href="collections/index.html">Collections</a>
 </div>
 </div>
@@ -851,16 +1007,14 @@ def homepage_page():
         {"@type": "Organization", "name": SITE_NAME, "url": BASE_URL + "/",
          "logo": BASE_URL + "/favicon.svg",
          "sameAs": [APP_STORE_URL] if APP_STORE_URL else []},
-        {"@type": "MobileApplication", "name": "Border Builder: Garden Planner",
+        {"@type": "MobileApplication", "name": "Border Builder: Garden Border Planner",
          "operatingSystem": "iOS", "applicationCategory": "LifestyleApplication",
          "url": BASE_URL + "/", "downloadUrl": APP_STORE_URL,
          "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
     ]
     ld = {"@context": "https://schema.org", "@graph": graph}
-    return page("Border Builder: garden border planner for iPhone and iPad",
-                "A garden border and flower bed planner for iPhone and iPad. Border Builder "
-                "turns your bed's size, soil and light into a complete planting plan, with a "
-                "map, plant quantities, a bloom timeline and a shopping list. 1,323 plants.",
+    return page("Garden border planner app for iPhone and iPad | Border Builder",
+                "Border Builder is a garden border and flower bed planner for iPhone and iPad. Enter your bed's size, aspect and soil and it draws up a planting plan: which plants, where each one goes, how many to buy and what is in flower each month.",
                 canon, body, jsonld=ld, depth=0, main_class="home")
 
 
@@ -885,12 +1039,17 @@ def write(relpath, content):
 
 
 def main():
-    for d in ("plants", "collections"):
+    for d in ("plants", "collections", "guides"):
         p = os.path.join(HERE, d)
         if os.path.isdir(p):
             shutil.rmtree(p)
 
-    urls = ["/", "/collections/index.html"]
+    guides = load_guides()
+
+    urls = ["/", "/collections/index.html", "/guides/index.html"]
+    for slug, _ in guides:
+        urls.append(f"/guides/{slug}.html")
+
     indexed = 0
 
     for p in PLANTS:
@@ -911,6 +1070,10 @@ def main():
         write(f"collections/{slug}.html",
               collection_page(slug, h1, title, intro, members, related_links))
         urls.append(f"/collections/{slug}.html")
+
+    for slug, g in guides:
+        write(f"guides/{slug}.html",
+              guide_page(slug, g["title"], g["description"], g["h1"], g["body"]))
 
     # browse hubs
     az = "".join(card(p) for p in sorted(PLANTS, key=lambda p: p["common"].lower()))
@@ -936,6 +1099,19 @@ def main():
         f'<p class="lead">Plants grouped by the things you actually search for: sun, soil, colour, style and size.</p>'
         f'<ul class="grid wide">{coll_cards}</ul>', depth=1, main_class="content"))
 
+    guide_cards = "".join(
+        f'<li><a href="{slug}.html"><b>{e(g["h1"])}</b><span>{e(g["description"])}</span></a></li>'
+        for slug, g in guides
+    )
+    write("guides/index.html", page(
+        "Garden border planning guides | Border Builder",
+        "Garden border planning guides: border design principles, plant quantities, aspect, soil and year-round colour.",
+        f"{BASE_URL}/guides/index.html",
+        f'{crumb_html([("Home", "/"), ("Guides", None)])}'
+        f'<header class="hero"><h1>Guides</h1></header>'
+        f'<p class="lead">Practical guides to planning, planting and spacing a garden border.</p>'
+        f'<ul class="grid wide">{guide_cards}</ul>', depth=1, main_class="content"))
+
     # homepage (replaces the old hand-authored stub: adds App Store CTA + paths
     # into the plant guides, the site's highest-authority internal links)
     write("index.html", homepage_page())
@@ -949,7 +1125,7 @@ def main():
     write("sitemap.xml", "\n".join(sm))
     write("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {BASE_URL}/sitemap.xml\n")
 
-    print(f"plants: {len(PLANTS)} ({indexed} indexed)  collections: {len(coll_members)}  sitemap urls: {len(urls)}")
+    print(f"plants: {len(PLANTS)} ({indexed} indexed)  collections: {len(coll_members)}  guides: {len(guides)}  sitemap urls: {len(urls)}")
 
 
 if __name__ == "__main__":

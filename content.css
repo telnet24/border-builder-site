@@ -15,6 +15,14 @@ main.content { max-width: 760px; }
 
 .lead { font-size: 18px; color: var(--fg); }
 
+.guide-preview { margin: 24px 0; text-align: center; }
+.guide-preview img { width: min(260px, 100%); height: auto; border: 6px solid var(--moss-deep); border-radius: 30px; }
+.guide-preview figcaption { font-size: 13px; color: var(--muted); margin-top: 10px; }
+
+main.content table:not(.facts) { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 15px; }
+main.content table:not(.facts) th, main.content table:not(.facts) td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+main.content table:not(.facts) th { font-weight: 600; }
+
 table.facts { width: 100%; border-collapse: collapse; margin: 20px 0; }
 table.facts th, table.facts td {
   text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--rule); font-size: 15px;

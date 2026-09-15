@@ -124,6 +124,7 @@ a:focus-visible {
     font-size: 13px;
     gap: 12px;
   }
+  .nav-links a:nth-child(3) { display: none; }
 }
 
 /* shared footer */
