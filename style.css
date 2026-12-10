@@ -1,16 +1,22 @@
 :root {
   color-scheme: light;
-  --paper: #f6f1e4;        /* page background */
-  --white: #fffdf7;        /* phone caption tiles, plant tiles */
-  --moss: #24361f;         /* dark band background */
-  --moss-deep: #1a2916;    /* phone bezel */
-  --green: #2f6a3d;        /* links, buttons, the app's own green */
-  --ink: #1f2a1a;          /* body text */
-  --muted: #5f6b58;        /* secondary text */
-  --line: #d9d3c2;         /* hairlines */
-  --sage: #c9cfa4;         /* plan-map drift tint, decorative only */
-  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --paper: #f5f4ef;        /* studio parchment page ground */
+  --white: #ffffff;        /* clean card surface */
+  --surface-tint: #faf9f5; /* warm subtle panel tint */
+  --pine: #163023;         /* deep botanical pine brand ground */
+  --pine-light: #1d3f2d;   /* subtle hero vignette highlight */
+  --pine-deep: #0e2016;    /* deep pine bezel / shadow tone */
+  --titanium: #161618;     /* natural space black titanium bezel */
+  --moss: var(--pine);
+  --moss-deep: var(--pine-deep);
+  --green: #1e5c3a;        /* links, primary buttons, app green */
+  --sage: #a8c8b0;         /* soft sage accent on pine ground */
+  --ink: #17231c;          /* primary body text */
+  --muted: #526158;        /* secondary body text (AA/AAA safe) */
+  --line: #e0ddd3;         /* crisp warm borders and hairlines */
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --serif: var(--display);
   --fg: var(--ink);
   --fg-muted: var(--muted);
   --bg: var(--paper);
@@ -25,7 +31,9 @@ html, body {
   padding: 0;
   background: var(--bg);
   color: var(--fg);
-  font: 17px/1.55 var(--sans);
+  font: 17px/1.58 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 a {
@@ -35,7 +43,8 @@ a {
 
 a:hover { text-decoration: underline; }
 
-a:focus-visible {
+a:focus-visible,
+button:focus-visible {
   outline: 3px solid var(--green);
   outline-offset: 4px;
 }
@@ -55,13 +64,13 @@ a:focus-visible {
 
 /* shared header */
 .site-header {
-  background: var(--moss);
-  border-bottom: none;
+  background: var(--pine);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   color: var(--white);
 }
 
 .nav {
-  min-height: 84px;
+  min-height: 78px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -71,20 +80,21 @@ a:focus-visible {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
   text-decoration: none;
-  font: 600 21px/1 var(--serif);
-  color: var(--white);
-  letter-spacing: -0.02em;
+  font: 600 20px/1 var(--display);
+  color: #fcfaf6;
+  letter-spacing: -0.025em;
   white-space: nowrap;
 }
 
 .brand:hover { text-decoration: none; }
 
 .brand img {
-  width: 38px;
-  height: 38px;
+  width: 36px;
+  height: 36px;
   border-radius: 9px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
 
 .nav-links {
@@ -92,45 +102,49 @@ a:focus-visible {
   align-items: center;
   gap: 26px;
   font-size: 14px;
+  font-weight: 500;
   font-family: var(--sans);
 }
 
 .nav-links a,
 .footer-links a {
   display: inline-block;
-  padding: 12px 0;
+  padding: 10px 0;
 }
 
 .nav-links a {
-  color: rgba(255,253,247,.82);
+  color: rgba(252, 250, 246, 0.84);
   text-decoration: none;
   white-space: nowrap;
+  transition: color 0.15s ease;
 }
 
 .nav-links a:hover {
-  color: var(--white);
+  color: #ffffff;
   text-decoration: none;
 }
 
 .site-header a:focus-visible {
-  outline-color: #e9d38a;
+  outline-color: #c8e6cf;
 }
 
-@media (max-width: 540px) {
-  .nav { min-height: 72px; gap: 12px; }
-  .brand { font-size: 18px; gap: 8px; }
+@media (max-width: 640px) {
+  .nav { min-height: 70px; flex-wrap: wrap; gap: 6px 12px; padding: 10px 0; }
+  .brand { font-size: 18px; gap: 9px; }
   .brand img { width: 32px; height: 32px; }
   .nav-links {
+    flex-wrap: wrap;
+    width: 100%;
     font-size: 13px;
-    gap: 12px;
+    gap: 2px 14px;
   }
-  .nav-links a:nth-child(3) { display: none; }
 }
 
 /* shared footer */
 .site-footer {
   border-top: 1px solid var(--line);
-  padding: 34px 0 44px;
+  background: var(--surface-tint);
+  padding: 36px 0 46px;
   font-size: 14px;
   color: var(--muted);
 }
@@ -145,7 +159,7 @@ a:focus-visible {
 .footer-links {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px 22px;
+  gap: 10px 22px;
 }
 
 .footer-links a {
@@ -160,46 +174,46 @@ a:focus-visible {
   font-size: 12px;
   line-height: 1.5;
   max-width: 760px;
-  margin: 22px 0 0;
+  margin: 20px 0 0;
   color: var(--muted);
 }
 
-@media (max-width: 540px) {
+@media (max-width: 640px) {
   .footer-inner { display: block; }
-  .footer-links { margin-top: 14px; }
+  .footer-links { margin-top: 12px; }
 }
 
-/* main layout */
+/* content & document layout */
 main.content {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 40px 24px 80px;
-}
-
-main.doc {
   max-width: 680px;
   margin: 0 auto;
   padding: 40px 24px 80px;
 }
 
-.doc h1 { font-size: 30px; }
+main.doc {
+  max-width: 700px;
+  margin: 0 auto;
+  padding: 44px 24px 88px;
+}
+
+.doc h1 { font-size: 32px; }
 .doc h2 { text-wrap: balance; }
 
 h1 {
-  font-family: var(--serif);
-  font-weight: 600;
-  font-size: 28px;
-  margin: 0 0 4px;
-  letter-spacing: -0.01em;
+  font-family: var(--display);
+  font-weight: 700;
+  font-size: 30px;
+  margin: 0 0 6px;
+  letter-spacing: -0.025em;
   color: var(--ink);
 }
 
 h2 {
-  font-family: var(--serif);
+  font-family: var(--display);
   font-weight: 600;
-  font-size: 20px;
-  margin: 32px 0 8px;
-  letter-spacing: -0.005em;
+  font-size: 21px;
+  margin: 34px 0 10px;
+  letter-spacing: -0.015em;
   color: var(--ink);
 }
 
@@ -212,7 +226,7 @@ ul, ol {
   padding-left: 22px;
 }
 
-li { margin: 4px 0; }
+li { margin: 5px 0; }
 
 .tagline {
   color: var(--fg-muted);

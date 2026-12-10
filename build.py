@@ -14,12 +14,15 @@ Generated pages reuse style.css for the palette and add content.css.
 Re-run any time the catalogue changes:  python3 build.py
 """
 
+import hashlib
 import html
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
 
 # --- config: edit these three for your deploy ---------------------------------
 BASE_URL = "https://borderbuilderapp.com"  # production origin, no trailing slash
@@ -165,10 +168,12 @@ def cta(line, up=""):
     return f'<section class="cta"><p>{e(line)}</p>{store_buttons(up)}</section>'
 
 
-def page(title, description, canonical, body, jsonld=None, depth=1, main_class="content", robots=None):
+def page(title, description, canonical, body, jsonld=None, depth=1, main_class="content", robots=None, show_plans=False):
     up = "../" * depth
     ld = f'<script type="application/ld+json">{json.dumps(jsonld)}</script>' if jsonld else ""
     robots_meta = f'\n<meta name="robots" content="{robots}">' if robots else ""
+    plans_nav = f'<a href="{up}plans/index.html">Plans</a>' if show_plans else ""
+    plans_foot = plans_nav
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -177,6 +182,7 @@ def page(title, description, canonical, body, jsonld=None, depth=1, main_class="
 <title>{e(title)}</title>
 <meta name="description" content="{e(description)}">
 <link rel="canonical" href="{e(canonical)}">{robots_meta}
+<link rel="icon" href="{up}favicon-32.png" sizes="32x32" type="image/png">
 <link rel="icon" href="{up}favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="{up}apple-touch-icon.png">
 <meta property="og:title" content="{e(title)}">
@@ -190,15 +196,15 @@ def page(title, description, canonical, body, jsonld=None, depth=1, main_class="
 </head>
 <body>
 <header class="site-header"><div class="wrap"><nav class="nav" aria-label="Main navigation">
-  <a class="brand" href="/"><img src="{up}apple-touch-icon.png" alt="" width="38" height="38">Border Builder</a>
-  <div class="nav-links"><a href="{up}plants/index.html">Plants</a><a href="{up}guides/index.html">Guides</a><a href="{up}collections/index.html">Collections</a><a href="https://apps.apple.com/app/id6774342720">App Store</a></div>
+  <a class="brand" href="/"><img src="{up}apple-touch-icon.png" alt="" width="36" height="36">Border Builder</a>
+  <div class="nav-links"><a href="{up}plants/index.html">Plants</a><a href="{up}guides/index.html">Guides</a>{plans_nav}<a href="{up}collections/index.html">Collections</a><a href="https://apps.apple.com/app/id6774342720">App Store</a></div>
 </nav></div></header>
 <main class="{main_class}">
 {body}
 </main>
 <footer class="site-footer"><div class="wrap footer-inner">
   <span>&copy; 2026 Border Builder</span>
-  <div class="footer-links"><a href="{up}plants/index.html">All plants</a><a href="{up}guides/index.html">Guides</a><a href="{up}collections/index.html">Collections</a><a href="{up}privacy.html">Privacy</a><a href="{up}support.html">Support</a></div>
+  <div class="footer-links"><a href="{up}plants/index.html">All plants</a><a href="{up}guides/index.html">Guides</a>{plans_foot}<a href="{up}collections/index.html">Collections</a><a href="{up}privacy.html">Privacy</a><a href="{up}support.html">Support</a></div>
 </div><div class="wrap"><p class="legal">Apple, the Apple logo, iPhone and iPad are trademarks of Apple Inc., registered in the U.S. and other countries. App Store is a service mark of Apple Inc.</p></div></footer>
 </body>
 </html>
@@ -579,6 +585,195 @@ def collection_page(slug, h1, title, intro, members, related_links):
     return page(title, desc, canon, body, jsonld=ld, depth=1, main_class="content")
 
 
+# --- plans --------------------------------------------------------------------
+
+def crop_plan_map(slug, source, destination=None):
+    render = ["/opt/homebrew/bin/pdftoppm", "-r", "200", "-f", "1", "-l", "1"]
+    pdf = os.path.join(source, "plan.pdf") if os.path.isdir(source) else source
+    with tempfile.TemporaryDirectory() as tmp:
+        prefix = os.path.join(tmp, "page")
+        subprocess.run(render + ["-png", pdf, prefix], check=True)
+        # PPM is pdftoppm's default output format; it has no -ppm option.
+        subprocess.run(render + [pdf, prefix], check=True)
+        ppm = next(name for name in os.listdir(tmp) if name.endswith(".ppm"))
+        with open(os.path.join(tmp, ppm), "rb") as fh:
+            header = []
+            while len(header) < 4:
+                line = fh.readline()
+                if not line:
+                    raise ValueError(f"plan {slug}: incomplete PPM header")
+                header.extend(line.split(b"#", 1)[0].split())
+            if len(header) != 4 or header[0] != b"P6" or header[3] != b"255":
+                raise ValueError(f"plan {slug}: expected an 8-bit P6 raster")
+            width, height = map(int, header[1:3])
+            pixels = fh.read()
+        if len(pixels) != width * height * 3:
+            raise ValueError(f"plan {slug}: incomplete PPM raster")
+        dark = bytes(299 * r + 587 * g + 114 * b < 120000
+                     for r, g, b in zip(pixels[0::3], pixels[1::3], pixels[2::3]))
+        horizontal = []
+        for y in range(height):
+            row = dark[y * width:(y + 1) * width]
+            left, right = row.find(b"\x01"), row.rfind(b"\x01") + 1
+            if right - left >= width * 0.4 and row[left:right].count(1) >= (right - left) * 0.9:
+                horizontal.append((y, left, right))
+        rectangles = []
+        for i, (top, start, end) in enumerate(horizontal):
+            for bottom, lower_start, lower_end in horizontal[i + 1:]:
+                bottom += 1
+                if bottom - top < 3:
+                    continue
+                left, right = max(start, lower_start), min(end, lower_end)
+                if right - left < width * 0.4:
+                    continue
+                sides = [x for x in range(left, right)
+                         if dark[top * width + x:bottom * width + x:width].count(1)
+                         >= (bottom - top) * 0.9]
+                if len(sides) < 2:
+                    continue
+                left, right = sides[0], sides[-1] + 1
+                if right - left < width * 0.4:
+                    continue
+                if all(dark[edge * width + left:edge * width + right].count(1)
+                       >= (right - left) * 0.9 for edge in (top, bottom - 1)):
+                    rectangles.append((left, top, right, bottom))
+        if not rectangles:
+            raise ValueError(f"plan {slug}: no dark bed rectangle found")
+        left, top, right, bottom = max(rectangles, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        light = bytes(180000 <= 299 * r + 587 * g + 114 * b < 225000
+                      for r, g, b in zip(pixels[0::3], pixels[1::3], pixels[2::3]))
+        card_top = next((y for y in range(top - 1, -1, -1)
+                         if light[y * width + left:y * width + right].count(1)
+                         >= (right - left) * 0.9), None)
+        card_bottom = next((y for y in range(bottom, height)
+                            if light[y * width + left:y * width + right].count(1)
+                            >= (right - left) * 0.9), None)
+        card_left = next((x for x in range(left - 1, -1, -1)
+                          if light[top * width + x:bottom * width + x:width].count(1)
+                          >= (bottom - top) * 0.9), None)
+        card_right = next((x for x in range(right, width)
+                           if light[top * width + x:bottom * width + x:width].count(1)
+                           >= (bottom - top) * 0.9), None)
+        if None in (card_left, card_top, card_right, card_bottom):
+            raise ValueError(f"plan {slug}: no enclosing light-grey card found")
+        ink = bytes(299 * r + 587 * g + 114 * b < 180000
+                    for r, g, b in zip(pixels[0::3], pixels[1::3], pixels[2::3]))
+        content = []
+        for y in range(card_top + 2, card_bottom - 1):
+            row = ink[y * width + card_left + 2:y * width + card_right - 1]
+            if 1 in row:
+                content.append((card_left + 2 + row.find(b"\x01"), y,
+                                card_left + 3 + row.rfind(b"\x01"), y + 1))
+        x = max(card_left + 2, min(box[0] for box in content) - 24)
+        y = max(card_top + 2, min(box[1] for box in content) - 24)
+        w = min(card_right - 2, max(box[2] for box in content) + 24) - x
+        h = min(card_bottom - 2, max(box[3] for box in content) + 24) - y
+        sample = ((card_top + 2) * width + (left + right) // 2) * 3
+        background = pixels[sample:sample + 3]
+        while w > 0 and any(all(a > b for a, b in zip(pixels[(edge * width + x) * 3:
+                                                 (edge * width + x) * 3 + 3], background))
+                  for edge in (y, y + h - 1)):
+            x += 1
+            w -= 1
+        while w > 0 and any(all(a > b for a, b in zip(pixels[(edge * width + x + w - 1) * 3:
+                                                 (edge * width + x + w - 1) * 3 + 3], background))
+                  for edge in (y, y + h - 1)):
+            w -= 1
+        if x > min(box[0] for box in content) or x + w < max(box[2] for box in content):
+            raise ValueError(f"plan {slug}: card-free crop would clip map content")
+        print(f"plan {slug}: bed box ({left}, {top}, {right}, {bottom}); "
+              f"crop x={x} y={y} width={w} height={h} (right/bottom exclusive)")
+        if destination is None:
+            destination = os.path.join(HERE, "plans", f"{slug}-map")
+        os.makedirs(os.path.dirname(destination) or ".", exist_ok=True)
+        subprocess.run(render + ["-png", "-singlefile", "-x", str(x), "-y", str(y),
+                                 "-W", str(w), "-H", str(h), pdf, destination], check=True)
+    with open(destination + ".png", "rb") as fh:
+        dimensions = fh.read(24)[16:24]
+    return int.from_bytes(dimensions[:4], "big"), int.from_bytes(dimensions[4:], "big")
+
+
+def plan_page(slug, data, meta, image_size):
+    requirements = data["requirements"]
+    band = "ukTemperate" if data["region"]["country"] == "uk" else "naTemperate"
+    groups = [(section["role"], group)
+              for section in data["plan"]["sections"] for group in section["groups"]]
+    months = [m for m in MONTHS if any(m in group["plant"]["bloomByBand"].get(band, [])
+                                     for _, group in groups)]
+    bloom_texts = []
+    for active in [months] + [group["plant"]["bloomByBand"].get(band, []) for _, group in groups]:
+        runs = []
+        for index, month in enumerate(MONTHS):
+            if month in active:
+                if runs and runs[-1][-1] == index - 1:
+                    runs[-1].append(index)
+                else:
+                    runs.append([index])
+        bloom_texts.append(", ".join(MONTH_LABEL[MONTHS[run[0]]] +
+                                     (f" to {MONTH_LABEL[MONTHS[run[-1]]]}" if len(run) > 1 else "")
+                                     for run in runs))
+    size = " by ".join(f'{requirements["size"][key] / 100:.1f}'.removesuffix(".0") + " m"
+                       for key in ("lengthCm", "depthCm"))
+    aspect = {"NORTH": "North-facing", "SOUTH": "South-facing",
+              "EAST": "East-facing", "WEST": "West-facing"}[requirements["aspect"]]
+    soil = {"LOAM": "Loam soil", "CLAY": "Clay soil", "SANDY": "Sandy soil",
+            "CHALK": "Chalk soil", "ACID": "Acid soil", "WET": "Wet soil"}[requirements["soilType"]]
+    style = requirements["style"].replace("_", " ").title() + " style"
+    flowers = bloom_texts[0] or "-"
+    facts = f"{size} · {aspect} · {soil} · {style} · Flowers {flowers}"
+    roles = {"STRUCTURE": "Structure", "FOCAL": "Focal", "MID_BORDER": "Mid-border",
+             "EDGING": "Edging", "GROUNDCOVER": "Groundcover", "BULB_LAYER": "Bulbs"}
+    rows = []
+    for number, (role, group) in enumerate(groups, 1):
+        plant = group["plant"]
+        plant_slug = slugify(plant["name"])
+        name = e(plant["commonName"])
+        if plant_slug in BY_SLUG:
+            name = f'<a href="../plants/{plant_slug}.html">{name}</a>'
+        safety = '<span>Not pet-safe</span>' if plant.get("petSafe") is False else ""
+        bloom_text = bloom_texts[number] or ("Evergreen foliage" if plant.get("evergreen") else "Foliage")
+        rows.append(f'<tr><th scope="row">{number}</th><td><b>{name}</b>'
+                    f'<i>{e(plant["name"])}</i>{safety}</td><td>{roles[role]}</td>'
+                    f'<td>{e(group["quantity"])}</td>'
+                    f'<td>{e(plant["matureHeightCm"])} &times; {e(plant["spreadCm"])} cm</td>'
+                    f'<td>{bloom_text}</td></tr>')
+    intro = "".join(f"<p>{e(paragraph)}</p>" for paragraph in meta["intro"])
+    notes = data["plan"]["notes"]
+    notes_html = ('<h2>Planner notes</h2><ul class="notes">'
+                  + "".join(f"<li>{e(note)}</li>" for note in notes) + "</ul>") if notes else ""
+    faq = meta["faq"]
+    qa = "".join(f"<dt>{e(q)}</dt><dd>{e(a)}</dd>" for q, a in faq)
+    faq_html = f'<section class="faq"><h2>Common questions</h2><dl class="faq">{qa}</dl></section>' if faq else ""
+    width, height = image_size
+    body = f"""
+{crumb_html([("Home", "/"), ("Plans", "/plans/"), (meta["h1"], None)])}
+<header class="hero"><h1>{e(meta["h1"])}</h1><p class="planfacts">{e(facts)}</p></header>
+{intro}
+<figure class="planmap"><a href="{slug}-map.png" target="_blank" rel="noopener"><img src="{slug}-map.png" alt="Planting plan for a {e(facts)}" width="{width}" height="{height}"></a>
+<figcaption>A {e(size)} bed. Numbers match the list below.<span class="map-hint"> Tap the plan to open it full size.</span></figcaption></figure>
+<h2>What to plant</h2>
+<div class="planplants"><table>
+<thead><tr><th scope="col">#</th><th scope="col">Plant</th><th scope="col">Position</th><th scope="col">Qty</th><th scope="col">Size</th><th scope="col">Flowers</th></tr></thead>
+<tbody>{"".join(rows)}</tbody></table></div>
+<h2>Flowering through the year</h2>
+{bloom_strip(months)}
+{notes_html}
+{cta("This plan was generated by Border Builder, the garden border planner for iPhone and iPad. Open the app to save it, swap plants, re-plan around a month, or take the shopping list to the nursery.", up="../")}
+{faq_html}
+"""
+    canonical = f"{BASE_URL}/plans/{slug}.html"
+    bc = breadcrumbs([("Home", "/index.html"), ("Plans", "/plans/index.html"), (meta["h1"], None)])
+    bc.pop("@context", None)
+    graph = [{"@type": "Article", "headline": meta["h1"], "description": meta["description"],
+              "image": f"{BASE_URL}/plans/{slug}-map.png"}, bc]
+    if faq:
+        graph.append({"@type": "FAQPage", "mainEntity": [
+            {"@type": "Question", "name": q,
+             "acceptedAnswer": {"@type": "Answer", "text": a}} for q, a in faq]})
+    return page(meta["title"], meta["description"], canonical, body,
+                jsonld={"@context": "https://schema.org", "@graph": graph}), facts
+
+
 # --- guides -------------------------------------------------------------------
 
 GUIDE_ORDER = [
@@ -624,8 +819,8 @@ def parse_guide_fragment(slug, raw_content):
     preview_html = (
         '<figure class="guide-preview">'
         '<img src="../img/app-planted.webp" width="600" height="1304" loading="lazy" '
-        'alt="Border Builder showing a planted south-facing cottage border">'
-        '<figcaption>A 6 m by 2.5 m south-facing cottage border planned in Border Builder.</figcaption>'
+        'alt="Border Builder showing a planted 5m by 2m south-facing cottage border">'
+        '<figcaption>A 5 m by 2 m south-facing cottage border planned in Border Builder.</figcaption>'
         '</figure>'
     )
     cta_html = cta(
@@ -890,7 +1085,7 @@ def plant_tags(p):
     return tags[:3]
 
 
-def homepage_page():
+def homepage_page(show_plans=False):
     canon = f"{BASE_URL}/"
 
     plant_items = []
@@ -908,24 +1103,24 @@ def homepage_page():
 <section class="home-hero">
 <div class="wrap hero-grid">
 <div>
-<h1>A garden border planner for iPhone and iPad</h1>
-<p class="hero-lead">Border Builder picks plants that suit your soil, sun and climate, then draws up a planting plan for the bed. It shows where each plant goes, how many to buy and what is in flower month by month.</p>
+<h1>Plan any garden border to scale.</h1>
+<p class="hero-lead">Enter your bed&#x27;s size, sun, soil and hardiness. Border Builder lays out plants in drifts with a scaled map, full-grown heights, month-by-month blooms, a nursery shopping list and a printable planting pack.</p>
+<div class="hero-actions">
 <a class="badge" href="https://apps.apple.com/app/id6774342720" aria-label="Download Border Builder on the App Store"><img src="appstore-badge.svg" alt="Download on the App Store" width="143" height="48"></a>
-<p class="app-note">Free, with a one-off Pro unlock.<br>iPhone and iPad, iOS 17 or later.</p>
+</div>
+<p class="app-note">Free to try &middot; &pound;4.99 / $4.99 USD / $6.99 CAD one-time Pro &middot; No subscription &middot; Works offline</p>
 </div>
 <figure class="hero-screen">
-<svg class="hero-motif" aria-hidden="true" viewBox="0 0 640 560" width="640" height="560">
-<rect x="20" y="30" width="600" height="500" rx="30" style="fill:none;stroke:rgba(255,253,247,.28);stroke-width:1.5;stroke-dasharray:6 6"/>
-<path d="M80 30v10M140 30v10M200 30v10M260 30v10M380 30v10M440 30v10M500 30v10M560 30v10M20 100h10M20 170h10M20 240h10M20 310h10M20 380h10M20 450h10" style="stroke:rgba(255,253,247,.28);stroke-width:1.5"/>
-<circle cx="110" cy="130" r="72" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
-<circle cx="95" cy="330" r="58" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
-<circle cx="230" cy="250" r="46" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
-<circle cx="180" cy="450" r="40" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
-<circle cx="560" cy="150" r="48" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
-<circle cx="540" cy="420" r="56" style="fill:#c9cfa4;fill-opacity:.16;stroke:rgba(201,207,164,.55);stroke-width:1.5"/>
-</svg>
-<img fetchpriority="high" width="600" height="1304" src="img/app-planted.webp" alt="Border Builder showing a south-facing cottage border planted, with the year's flowering underneath">
-<figcaption>A south-facing cottage border, 6 m by 2.5 m.</figcaption>
+<div class="phone-shell">
+<video id="hero-preview" autoplay muted loop playsinline preload="metadata" poster="img/app-hero-poster.webp" width="540" height="1174" aria-label="Border Builder app preview showing Plan, Move plants, Heights, Planted, Shopping list, Care calendar and Printable planting pack">
+<source src="img/preview-v5-screen.mp4" type="video/mp4">
+<img fetchpriority="high" width="600" height="1304" src="img/app-hero-poster.webp" alt="Border Builder showing a 5m by 2m south-facing cottage border drawn to scale">
+</video>
+</div>
+<div class="video-controls" aria-label="Preview video controls">
+<button class="video-btn" type="button" id="toggle-play" aria-pressed="false">Pause preview</button><span aria-hidden="true">&middot;</span><button class="video-btn" type="button" id="toggle-sound" aria-pressed="false">Unmute audio</button>
+</div>
+<figcaption>5m &times; 2m south-facing cottage border, recorded on iPhone.</figcaption>
 </figure>
 </div>
 </section>
@@ -933,11 +1128,20 @@ def homepage_page():
 <section class="views">
 <div class="wrap">
 <h2>Three views of every plan</h2>
-<p>A top-down map with each plant numbered, a side-on view showing how tall each plant grows, and a painted preview of the border once it has filled out.</p>
+<p class="views-intro">Switch between the scaled planting map, side-on plant heights and an illustrated preview of the established bed.</p>
 <div class="views-grid">
-<figure><img src="img/view-plan.webp" width="600" height="553" loading="lazy" alt="Top-down planting map with every plant numbered"><figcaption>Plan</figcaption></figure>
-<figure><img src="img/view-heights.webp" width="600" height="658" loading="lazy" alt="Side-on view of the plants at mature height"><figcaption>Heights</figcaption></figure>
-<figure><img src="img/view-planted.webp" width="600" height="553" loading="lazy" alt="Painted preview of the planted border"><figcaption>Planted</figcaption></figure>
+<figure class="view-card">
+<img src="img/view-plan.webp" width="720" height="905" loading="lazy" alt="Top-down planting map drawn to scale with numbered colour drifts">
+<figcaption><strong>Plan</strong><span>Each plant drawn to mature spread in numbered drifts</span></figcaption>
+</figure>
+<figure class="view-card">
+<img src="img/view-heights.webp" width="720" height="905" loading="lazy" alt="Mature size elevation chart showing plants drawn side by side with height axis and spread labels">
+<figcaption><strong>Heights</strong><span>Full-grown silhouettes plotted against a metre or foot scale</span></figcaption>
+</figure>
+<figure class="view-card">
+<img src="img/view-planted.webp" width="720" height="905" loading="lazy" alt="Painted preview of the planted garden bed with numbered botanical illustrations">
+<figcaption><strong>Planted</strong><span>Illustrated preview of how layers fill the bed</span></figcaption>
+</figure>
 </div>
 </div>
 </section>
@@ -946,24 +1150,67 @@ def homepage_page():
 <div class="wrap">
 <article class="feature-row">
 <div class="feature-copy">
-<h2>Adjust the plan before you buy</h2>
-<p>Drag any plant to a new spot, swap it for a similar one, or ask for a different plan. Plants already in the bed can be added first, and the plan is drawn around them.</p>
+<h2>Edit the layout before you buy</h2>
+<p>Tap any numbered drift for height, spread, soil and care details in the free app. You can also add plants already growing in your soil before the layout runs for a border against a fence or wall or an island bed in the lawn.</p>
+<p>With Pro, drag plants into new spots on the map, swap choices for site-matched backups, adjust counts, keep both plans when you restyle or re-plan for colour in a chosen month.</p>
 </div>
-<figure class="screenshot">
-<img loading="lazy" width="600" height="1304" src="img/app-move.webp" alt="Moving numbered plants on the planting map">
+<figure class="feature-media screenshot">
+<div class="phone-shell phone-md">
+<img loading="lazy" width="600" height="1304" src="img/app-move.webp" alt="Move plants screen showing Rose 'Gertrude Jekyll' lifted with a selection ring and floating name pill">
+</div>
 </figure>
 </article>
+
 <article class="feature-row reverse">
 <div class="feature-copy">
-<h2>Plants that suit your conditions</h2>
-<p>Border Builder checks sun, soil, height, spread and flowering season before it places a plant. The catalogue holds {len(PLANTS):,} plants, filtered to your region, with hardiness and flowering months checked against the RHS and the Missouri Botanical Garden.</p>
+<h2>Printable planting pack</h2>
+<p>Export a 4- or 5&#8209;sheet planting pack (depending on bed size) as a PDF or print via AirPrint in Archival vellum or Ink-saver white. Stake out the bed with a 1 m or 5 ft grid instead of reading a phone outdoors.</p>
+<ul class="feature-list">
+<li>Planting plan &amp; heights: scaled map, height profile and species key</li>
+<li>Gridded stakeout sheets: 1 or 2 sheets marked for laying out on soil</li>
+<li>Nursery order &amp; swaps: counts, pot sizes, bark mulch bags and backups</li>
+<li>Seasonal colour &amp; care: month-by-month blooms and year-round tasks</li>
+</ul>
+</div>
+<div class="feature-media print-spread" aria-label="Printable sheets 1 and 4 in Archival vellum">
+<img class="print-sheet print-sheet-back" loading="lazy" width="760" height="1077" src="img/print-sheet4.webp" alt="Sheet 4 Nursery order and planting schedule with pot sizes, bark mulch bag count and vetted swaps">
+<img class="print-sheet print-sheet-front" loading="lazy" width="760" height="1077" src="img/print-sheet1.webp" alt="Sheet 1 Planting plan and heights showing scaled planting plan, mature heights and species key">
+</div>
+</article>
+
+<article class="feature-row">
+<div class="feature-copy">
+<h2>Shopping list and seasonal care</h2>
+<p>Group counts by potted plants and autumn bulbs with rough pot sizes and pet-safe warnings, then tick items off at the nursery or share the shopping list as a PDF.</p>
+<p>Follow seasonal tasks through winter, spring, summer and autumn. With Pro, turn on Seasonal reminders on your device or export weekend jobs to your calendar as an .ics file.</p>
+</div>
+<div class="feature-media phone-pair">
+<div class="phone-pair-item">
+<div class="phone-shell phone-sm">
+<img loading="lazy" width="600" height="1304" src="img/app-shopping.webp" alt="Shopping list showing checkboxes, pot sizes and pet-safe warnings">
+</div>
+<span>Nursery checklist</span>
+</div>
+<div class="phone-pair-item">
+<div class="phone-shell phone-sm">
+<img loading="lazy" width="600" height="1304" src="img/app-care.webp" alt="Care calendar with Seasonal reminders toggle, Calendar export and seasonal tasks">
+</div>
+<span>Seasonal care</span>
+</div>
+</div>
+</article>
+
+<article class="feature-row reverse">
+<div class="feature-copy">
+<h2>{len(PLANTS):,} plants matched to your climate</h2>
+<p>Border Builder checks sun, soil, height, spread and flowering months before placing a plant, drawing hardiness and bloom data from the RHS and Missouri Botanical Garden. Supports UK metric (RHS hardiness), US imperial (state and USDA zone) and Canada.</p>
 <div class="feature-links">
-<a href="plants/index.html">Browse the plants</a>
-<a href="guides/index.html">Guides</a>
-<a href="collections/index.html">Collections</a>
+<a href="plants/index.html">Browse all {len(PLANTS):,} plants</a>
+<a href="guides/index.html">Planning guides</a>
+<a href="collections/index.html">Plant collections</a>
 </div>
 </div>
-<ul class="plant-grid">
+<ul class="plant-grid feature-media">
 {plant_grid_html}
 </ul>
 </article>
@@ -973,21 +1220,25 @@ def homepage_page():
 <section class="pro">
 <div class="wrap pro-grid">
 <div class="pro-copy">
-<h2>Free to use, with a one-off Pro unlock</h2>
-<p>Design a border and view the full plan without paying. There is no account, no advertising and no tracking. Pro is a single purchase, not a subscription, and adds the extras listed here.</p>
+<h2>Free to try. One-off unlock for Pro.</h2>
+<p>Generate a complete border, check heights and inspect Sheet 1 of your planting pack before paying. No account, no advertising, no tracking and no subscription.</p>
 </div>
 <div class="ledger">
 <dl>
-<dt>Free</dt>
-<dd>Design a border</dd>
-<dd>Read the full plan</dd>
-<dd>Save one border</dd>
+<dt>Free <span>Included</span></dt>
+<dd>Design a full border to scale</dd>
+<dd>Plan, Heights, Planted and bloom timeline</dd>
+<dd>Save one border on device</dd>
+<dd>Preview Sheet 1 of your planting pack</dd>
+<dd>Share a high-resolution image card</dd>
 </dl>
-<dl>
-<dt>Pro</dt>
-<dd>Save unlimited borders</dd>
-<dd>Move and swap plants</dd>
-<dd>Shopping list and PDF</dd>
+<dl class="ledger-pro">
+<dt>Pro <span>&pound;4.99 / $4.99 USD / $6.99 CAD</span></dt>
+<dd>Save unlimited borders and duplicate</dd>
+<dd>Move, add, remove and swap plants</dd>
+<dd>Keep both plans when you restyle</dd>
+<dd>Full planting pack (PDF and AirPrint)</dd>
+<dd>Seasonal reminders and Calendar export</dd>
 </dl>
 </div>
 </div>
@@ -995,27 +1246,58 @@ def homepage_page():
 
 <section class="closing">
 <div class="wrap">
+<img class="closing-icon" src="icon-192.png" alt="" width="72" height="72">
 <h2>Try it on a bed you already have</h2>
-<p>Free on the App Store.</p>
+<p>Start with a corner you want to replant or measure an empty edge this weekend.</p>
 <a class="badge" href="https://apps.apple.com/app/id6774342720" aria-label="Download Border Builder on the App Store"><img src="appstore-badge.svg" alt="Download on the App Store" width="143" height="48"></a>
-<p class="closing-note">iPhone and iPad, iOS 17 or later.</p>
+<p class="closing-note">iPhone &amp; iPad &middot; iOS 17 or later &middot; &pound;4.99 / $4.99 USD / $6.99 CAD one-time Pro unlock</p>
 </div>
 </section>
+<script>
+(function() {{
+  var v = document.getElementById("hero-preview");
+  var playBtn = document.getElementById("toggle-play");
+  var soundBtn = document.getElementById("toggle-sound");
+  if (!v || !playBtn || !soundBtn) return;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {{
+    v.pause();
+    v.removeAttribute("autoplay");
+    playBtn.textContent = "Play preview";
+    playBtn.setAttribute("aria-pressed", "true");
+  }}
+  playBtn.addEventListener("click", function() {{
+    if (v.paused) {{
+      v.play();
+      playBtn.textContent = "Pause preview";
+      playBtn.setAttribute("aria-pressed", "false");
+    }} else {{
+      v.pause();
+      playBtn.textContent = "Play preview";
+      playBtn.setAttribute("aria-pressed", "true");
+    }}
+  }});
+  soundBtn.addEventListener("click", function() {{
+    v.muted = !v.muted;
+    soundBtn.textContent = v.muted ? "Unmute audio" : "Mute audio";
+    soundBtn.setAttribute("aria-pressed", String(!v.muted));
+  }});
+}})();
+</script>
 """
     graph = [
         {"@type": "WebSite", "name": SITE_NAME, "url": BASE_URL + "/"},
         {"@type": "Organization", "name": SITE_NAME, "url": BASE_URL + "/",
-         "logo": BASE_URL + "/favicon.svg",
+         "logo": BASE_URL + "/icon-192.png",
          "sameAs": [APP_STORE_URL] if APP_STORE_URL else []},
         {"@type": "MobileApplication", "name": "Border Builder: Garden Border Planner",
          "operatingSystem": "iOS", "applicationCategory": "LifestyleApplication",
          "url": BASE_URL + "/", "downloadUrl": APP_STORE_URL,
-         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
+         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "GBP"}},
     ]
     ld = {"@context": "https://schema.org", "@graph": graph}
-    return page("Garden border planner app for iPhone and iPad | Border Builder",
-                "Border Builder is a garden border and flower bed planner for iPhone and iPad. Enter your bed's size, aspect and soil and it draws up a planting plan: which plants, where each one goes, how many to buy and what is in flower each month.",
-                canon, body, jsonld=ld, depth=0, main_class="home")
+    return page("Border Builder | Garden border planner app for iPhone and iPad",
+                "Plan any garden border to scale on iPhone and iPad. Scaled planting map, full-grown heights, year-round blooms, nursery checklist and a printable planting pack for the UK, US and Canada.",
+                canon, body, jsonld=ld, depth=0, main_class="home", show_plans=show_plans)
 
 
 def cleanurls(content):
@@ -1039,7 +1321,20 @@ def write(relpath, content):
 
 
 def main():
-    for d in ("plants", "collections", "guides"):
+    if len(sys.argv) > 1 and sys.argv[1] == "--crop":
+        if len(sys.argv) != 4:
+            print("Usage: python3 build.py --crop <plan.pdf> <out.png>", file=sys.stderr)
+            sys.exit(1)
+        pdf, output = sys.argv[2:]
+        slug = os.path.splitext(os.path.basename(pdf))[0]
+        try:
+            crop_plan_map(slug, pdf, os.path.splitext(output)[0])
+        except ValueError as exc:
+            print(exc, file=sys.stderr)
+            sys.exit(1)
+        return
+
+    for d in ("plants", "collections", "guides", "plans"):
         p = os.path.join(HERE, d)
         if os.path.isdir(p):
             shutil.rmtree(p)
@@ -1075,6 +1370,55 @@ def main():
         write(f"guides/{slug}.html",
               guide_page(slug, g["title"], g["description"], g["h1"], g["body"]))
 
+    plan_cards = []
+    plans_src = os.path.join(HERE, "plans-src")
+    for slug in sorted(os.listdir(plans_src)) if os.path.isdir(plans_src) else []:
+        if slug.startswith("_"):
+            continue
+        source = os.path.join(plans_src, slug)
+        if not os.path.isdir(source):
+            continue
+        try:
+            with open(os.path.join(source, "verdict.txt"), encoding="utf-8") as fh:
+                gates = [field for field in fh.read().split() if field.startswith("gate=")]
+            if gates != ["gate=PASS"]:
+                raise ValueError("verdict.txt gate is not PASS")
+            with open(os.path.join(source, "receipt.json"), encoding="utf-8") as fh:
+                receipt = json.load(fh)
+            artifacts = {}
+            for name in ("plan.json", "map.png"):
+                with open(os.path.join(source, name), "rb") as fh:
+                    artifacts[name] = fh.read()
+                if hashlib.sha256(artifacts[name]).hexdigest() != receipt["artifact_hashes"][name]:
+                    raise ValueError(f"{name} SHA-256 mismatch")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"Warning: skipping {slug}: invalid review evidence: {exc}")
+            continue
+        if not os.path.isfile(os.path.join(source, "meta.json")):
+            print(f"Warning: skipping {slug}: missing meta.json")
+            continue
+        data = json.loads(artifacts["plan.json"])
+        with open(os.path.join(source, "meta.json"), encoding="utf-8") as fh:
+            meta = json.load(fh)
+        dimensions = artifacts["map.png"][16:24]
+        image_size = int.from_bytes(dimensions[:4], "big"), int.from_bytes(dimensions[4:], "big")
+        content, facts = plan_page(slug, data, meta, image_size)
+        write(f"plans/{slug}.html", content)
+        with open(os.path.join(HERE, "plans", f"{slug}-map.png"), "wb") as fh:
+            fh.write(artifacts["map.png"])
+        if not meta["draft"]:
+            urls.append(f"/plans/{slug}.html")
+            plan_cards.append(f'<li><a href="{slug}.html"><b>{e(meta["title"])}</b>'
+                              f'<span class="cardmeta">{e(facts)}</span></a></li>')
+    if plan_cards:
+        urls.append("/plans/index.html")
+        write("plans/index.html", page(
+            f"Plans | {SITE_NAME}", "Garden border plans.", f"{BASE_URL}/plans/index.html",
+            f'{crumb_html([("Home", "/"), ("Plans", None)])}'
+            f'<header class="hero"><h1>Plans</h1></header>'
+            f'<ul class="grid wide">{"".join(plan_cards)}</ul>',
+            show_plans=True))
+
     # browse hubs
     az = "".join(card(p) for p in sorted(PLANTS, key=lambda p: p["common"].lower()))
     write("plants/index.html", page(
@@ -1083,8 +1427,8 @@ def main():
         f"{BASE_URL}/plants/index.html",
         f'{crumb_html([("Home","/"),("Plants",None)])}'
         f'<header class="hero"><h1>All plants</h1></header>'
-        f'<p class="lead">Every plant Border Builder can place in a border - {len(PLANTS):,} in all.</p>'
-        f'<ul class="grid">{az}</ul>', depth=1, main_class="content", robots="noindex,follow"))
+        f'<p class="lead">Every plant Border Builder can place in a border: {len(PLANTS):,} in all.</p>'
+        f'<ul class="grid">{az}</ul>', depth=1, main_class="content", robots="noindex,follow", show_plans=bool(plan_cards)))
 
     coll_cards = "".join(
         f'<li><a href="{slug}.html"><b>{e(h1)}</b><span>{len(members)} plants</span></a></li>'
@@ -1092,12 +1436,12 @@ def main():
     )
     write("collections/index.html", page(
         f"Plant collections | {SITE_NAME}",
-        "Curated plant lists by sun, soil, colour, style and more - then plan a border with Border Builder.",
+        "Curated plant lists by sun, soil, colour, style and more, then plan a border with Border Builder.",
         f"{BASE_URL}/collections/index.html",
         f'{crumb_html([("Home","/"),("Collections",None)])}'
         f'<header class="hero"><h1>Plant collections</h1></header>'
-        f'<p class="lead">Plants grouped by the things you actually search for: sun, soil, colour, style and size.</p>'
-        f'<ul class="grid wide">{coll_cards}</ul>', depth=1, main_class="content"))
+        f'<p class="lead">Plants grouped by sun, soil, colour, style and size.</p>'
+        f'<ul class="grid wide">{coll_cards}</ul>', depth=1, main_class="content", show_plans=bool(plan_cards)))
 
     guide_cards = "".join(
         f'<li><a href="{slug}.html"><b>{e(g["h1"])}</b><span>{e(g["description"])}</span></a></li>'
@@ -1110,17 +1454,16 @@ def main():
         f'{crumb_html([("Home", "/"), ("Guides", None)])}'
         f'<header class="hero"><h1>Guides</h1></header>'
         f'<p class="lead">Practical guides to planning, planting and spacing a garden border.</p>'
-        f'<ul class="grid wide">{guide_cards}</ul>', depth=1, main_class="content"))
+        f'<ul class="grid wide">{guide_cards}</ul>', depth=1, main_class="content", show_plans=bool(plan_cards)))
 
-    # homepage (replaces the old hand-authored stub: adds App Store CTA + paths
-    # into the plant guides, the site's highest-authority internal links)
-    write("index.html", homepage_page())
+    # homepage
+    write("index.html", homepage_page(show_plans=bool(plan_cards)))
 
     # sitemap + robots
     sm = ['<?xml version="1.0" encoding="UTF-8"?>',
           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
     for u in urls:
-        sm.append(f"<url><loc>{e(BASE_URL + u)}</loc><lastmod>2026-06-22</lastmod></url>")
+        sm.append(f"<url><loc>{e(BASE_URL + u)}</loc><lastmod>2026-12-10</lastmod></url>")
     sm.append("</urlset>")
     write("sitemap.xml", "\n".join(sm))
     write("robots.txt", f"User-agent: *\nAllow: /\nSitemap: {BASE_URL}/sitemap.xml\n")
